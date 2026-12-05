@@ -1,8 +1,9 @@
-import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query, type ModelInfo, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { getConfig } from '../config/index.js';
 import { nextWithTimeout, TIMEOUT } from '../utils/async.js';
 
 const END_TURN_GRACE_MS = 30_000;
+const LIST_MODELS_TIMEOUT_MS = 10_000;
 
 export type ClaudeImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
@@ -38,14 +39,7 @@ export interface ClaudeSessionMeta {
   effort: string;
 }
 
-export async function* askClaude(
-  text: string,
-  images: ClaudeImage[] = [],
-  sessionId?: string,
-  resume = false,
-  abortController?: AbortController,
-  onSession?: (id: string, meta: ClaudeSessionMeta) => Promise<void>,
-): AsyncGenerator<string> {
+function buildOptions(abortController?: AbortController): Options {
   const cfg = getConfig().claude;
   const env: Record<string, string | undefined> = { ...process.env };
   if (cfg.anthropicBaseUrl) {
@@ -73,16 +67,61 @@ export async function* askClaude(
   if (cfg.projectDir) {
     options.cwd = cfg.projectDir;
   }
+  if (cfg.dangerouslySkipPermissions) {
+    options.permissionMode = 'bypassPermissions';
+    options.allowDangerouslySkipPermissions = true;
+  }
+  return options;
+}
+
+let cachedModels: ModelInfo[] | undefined;
+
+// 用不产出消息的 streaming-input 会话查询可用模型，不发起对话
+export async function listClaudeModels(): Promise<ModelInfo[]> {
+  if (cachedModels) return cachedModels;
+  let stop!: () => void;
+  const stopped = new Promise<void>(resolve => { stop = resolve; });
+  async function* idlePrompt(): AsyncIterable<SDKUserMessage> {
+    await stopped;
+  }
+  const conversation = query({ prompt: idlePrompt(), options: buildOptions() });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const models = await Promise.race([
+      conversation.supportedModels(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${LIST_MODELS_TIMEOUT_MS / 1000} 秒超时`)), LIST_MODELS_TIMEOUT_MS);
+      }),
+    ]);
+    cachedModels = models;
+    return models;
+  } finally {
+    clearTimeout(timer);
+    stop();
+    conversation.close();
+  }
+}
+
+export async function* askClaude(
+  text: string,
+  images: ClaudeImage[] = [],
+  sessionId?: string,
+  resume = false,
+  abortController?: AbortController,
+  onSession?: (id: string, meta: ClaudeSessionMeta) => Promise<void>,
+  model?: string,
+): AsyncGenerator<string> {
+  const cfg = getConfig().claude;
+  const options = buildOptions(abortController);
+  if (model) {
+    options.model = model;
+  }
   if (sessionId) {
     if (resume) {
       options.resume = sessionId;
     } else {
       options.sessionId = sessionId;
     }
-  }
-  if (cfg.dangerouslySkipPermissions) {
-    options.permissionMode = 'bypassPermissions';
-    options.allowDangerouslySkipPermissions = true;
   }
 
   const prompt =

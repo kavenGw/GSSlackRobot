@@ -115,6 +115,12 @@ API Key 设置后启用 `gemini` 和 `gemini-draw` 命令。
 
 - `clear` / `清空`：清空当前 thread 的会话上下文，下条消息开启新会话（保留当前 Claude/Codex 平台）；任务运行中时拒绝，需先 `终止`
 
+### 切换模型
+
+- `model`（别名 `models` / `模型`）：先显示当前 thread 所用模型，再列出 Claude 可用模型（由 SDK 动态获取），下一条 @bot 消息回复编号或模型名即切换当前 thread 的模型，其他内容视为取消
+- `model <编号|模型名>`：直接切换；选 `default` 恢复本机 Claude Code 默认模型
+- 仅作用于当前 thread，`clear` / `继续规划` 后保留；Codex thread 不支持；任务运行中拒绝；新 thread 可先选模型，首条 AI 消息仍需 skill 前缀或 `直接`
+
 ### 终止任务
 
 - `终止`：终止当前 thread 正在运行的 Claude 任务，已输出的内容保留；需在该任务所在 thread 内 @bot 发送

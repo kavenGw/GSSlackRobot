@@ -11,7 +11,8 @@ import { handleCreateMilestone } from './create-milestone.js';
 import { handleDailyReport, handleResetDailyReport } from './daily-report.js';
 import { handleGemini } from './gemini.js';
 import { handleGeminiDraw } from './gemini-draw.js';
-import { askClaude, type ClaudeImage, type ClaudeSessionMeta } from '../services/claude.js';
+import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk';
+import { askClaude, listClaudeModels, type ClaudeImage, type ClaudeSessionMeta } from '../services/claude.js';
 import { askCodex, codexPrompt } from '../services/codex.js';
 import { AgentSessions, claudeSessionId, type AgentSession } from '../services/agent-sessions.js';
 import { markdownToSlack, safePost, safeUpdate, createTracker } from '../utils/message.js';
@@ -19,6 +20,7 @@ import { log, saveConversationLog } from '../utils/logger.js';
 import { getConfig } from '../config/index.js';
 
 const activeSessions = new Map<string, AbortController>();
+const awaitingModel = new Set<string>();
 const sessions = new AgentSessions();
 
 export async function loadKnownSessions(): Promise<void> {
@@ -51,6 +53,8 @@ const COMMAND_ALIASES: Record<string, string> = {
   create: 'create-milestone',
   gem: 'gemini',
   draw: 'gemini-draw',
+  models: 'model',
+  模型: 'model',
 };
 
 function resolveAlias(input: string): string {
@@ -204,17 +208,18 @@ async function handleAgent({ text, channel, threadTs, client, files, userId }: C
       controller.signal.throwIfAborted();
       const resume = !fresh && !session.fresh && Boolean(session.sessionId);
       const onSession = async (id: string, meta?: ClaudeSessionMeta) => {
-        // 新会话首条回复标注模型与 effort
-        if (meta && !resume) header = `${fresh?.notice ?? ''}_模型: ${meta.model} · effort: ${meta.effort}_
+        // 新会话首条回复及切换模型后的首条回复标注模型与 effort
+        if (meta && (!resume || session.showMeta)) header = `${fresh?.notice ?? ''}_模型: ${meta.model} · effort: ${meta.effort}_
 
 `;
         session.sessionId = id;
         delete session.fresh;
+        if (meta) delete session.showMeta;
         await sessions.save();
       };
       const response = session.provider === 'codex'
         ? askCodex(finalText, images, session.sessionId, controller, onSession)
-        : askClaude(finalText, images, session.sessionId ?? claudeSessionId(threadTs), resume, controller, onSession);
+        : askClaude(finalText, images, session.sessionId ?? claudeSessionId(threadTs), resume, controller, onSession, session.model);
       for await (const chunk of response) {
         // abort 后 SDK 仍会继续吐缓冲内容数秒，主动 break 才能立即停止
         if (controller.signal.aborted) break;
@@ -335,9 +340,89 @@ async function handleClear({ channel, threadTs, client }: CommandContext, sessio
     await reply('上一条消息还在处理中，请稍后再试。');
     return;
   }
-  sessions.clear(channel, threadTs, session.provider);
+  sessions.clear(channel, threadTs, session);
   await sessions.save();
   await reply('🧹 已清空上下文，下条消息开启新会话');
+}
+
+const DEFAULT_MODEL = 'default';
+
+async function modelChoices(): Promise<ModelInfo[]> {
+  const models = await listClaudeModels();
+  return models.some(m => m.value === DEFAULT_MODEL)
+    ? models
+    : [{ value: DEFAULT_MODEL, displayName: '默认', description: '跟随本机 Claude Code 默认配置' }, ...models];
+}
+
+function matchModel(models: ModelInfo[], input: string): ModelInfo | undefined {
+  const index = /^\d+$/.test(input) ? Number(input) - 1 : -1;
+  return models[index] ?? models.find(m => m.value.toLowerCase() === input.toLowerCase());
+}
+
+async function applyModel(ctx: CommandContext, session: AgentSession, isNew: boolean, models: ModelInfo[], input: string) {
+  const { channel, threadTs, client } = ctx;
+  const reply = (msg: string) => client.chat.postMessage({ channel, thread_ts: threadTs, text: msg });
+  const model = matchModel(models, input);
+  if (!model) {
+    await reply(`无效的模型 \`${input}\`，已取消`);
+    return;
+  }
+  sessions.setModel(channel, threadTs, session, isNew, model.value === DEFAULT_MODEL ? undefined : model.value);
+  await sessions.save();
+  await reply(`✅ 已切换为 ${model.displayName}（${model.value}）`);
+}
+
+// model：列出模型并等待下一条消息选择；model <名字|编号>：直接切换
+async function handleModel(ctx: CommandContext, session: AgentSession, isNew: boolean) {
+  const { text, channel, threadTs, client } = ctx;
+  const reply = (msg: string) => client.chat.postMessage({ channel, thread_ts: threadTs, text: msg });
+  if (session.provider === 'codex') {
+    await reply('Codex thread 不支持切换模型。');
+    return;
+  }
+  if (activeSessions.has(`${channel}:${threadTs}`)) {
+    await reply('上一条消息还在处理中，请稍后再试。');
+    return;
+  }
+  let models: ModelInfo[];
+  try {
+    models = await modelChoices();
+  } catch (err) {
+    await reply(`❌ 获取模型列表失败：${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const arg = text.slice('model'.length).trim();
+  if (arg) {
+    await applyModel(ctx, session, isNew, models, arg);
+    return;
+  }
+  const current = session.model ?? DEFAULT_MODEL;
+  const lines = models.map((m, i) =>
+    `${i + 1}. \`${m.value}\` — ${m.displayName}${m.description ? `：${m.description}` : ''}${m.value === current ? '  ← 当前' : ''}`);
+  const currentInfo = models.find(m => m.value === current);
+  const currentText = currentInfo ? `${currentInfo.displayName}（${current}）${currentInfo.description ? ` — ${currentInfo.description}` : ''}` : `\`${current}\``;
+  awaitingModel.add(`${channel}:${threadTs}`);
+  await reply(`*当前模型*：${currentText}
+
+*可用模型*（回复编号或名字切换，其他内容取消）：
+${lines.join('\n')}`);
+}
+
+async function handleModelChoice(ctx: CommandContext, session: AgentSession, isNew: boolean, input: string) {
+  const { channel, threadTs, client } = ctx;
+  awaitingModel.delete(`${channel}:${threadTs}`);
+  if (activeSessions.has(`${channel}:${threadTs}`)) {
+    await client.chat.postMessage({ channel, thread_ts: threadTs, text: '上一条消息还在处理中，请稍后再试。' });
+    return;
+  }
+  let models: ModelInfo[];
+  try {
+    models = await modelChoices();
+  } catch (err) {
+    await client.chat.postMessage({ channel, thread_ts: threadTs, text: `❌ 获取模型列表失败：${err instanceof Error ? err.message : String(err)}` });
+    return;
+  }
+  await applyModel(ctx, session, isNew, models, input);
 }
 
 async function handleStop({ channel, threadTs, client }: CommandContext) {
@@ -361,7 +446,9 @@ export function registerCommands(app: App) {
     const ctx: CommandContext = { text, channel: event.channel, threadTs, say, client, files, userId: event.user };
 
     try {
-      if (/^help$/i.test(text)) {
+      if (awaitingModel.has(`${event.channel}:${threadTs}`)) {
+        await handleModelChoice(ctx, session, isNew, routedText);
+      } else if (/^help$/i.test(text)) {
         log.help();
         await handleHelp(ctx);
       } else if (/^commands$/i.test(text)) {
@@ -370,6 +457,8 @@ export function registerCommands(app: App) {
         await handleStop(ctx);
       } else if (/^clear$/i.test(text) || text === '清空') {
         await handleClear(ctx, session);
+      } else if (/^model(?:\s|$)/i.test(text)) {
+        await handleModel(ctx, session, isNew);
       } else if (/^继续规划(?:\s|$)/.test(text)) {
         await handleContinuePlan(ctx);
       } else if (/^(list-milestones|list-issues|daily-report|reset-daily-report|create-milestone)\b/i.test(text)) {
