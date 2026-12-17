@@ -8,7 +8,7 @@ GSSlackRobot 是一个中文 Slack Bot 个人助手，本机常驻运行，集�
 
 ## 编码规范
 
-- **测试策略**: 无单元测试套件；验证 = `npm run build`（tsc 通过）+ 必要时 Slack 端到端手动测试
+- **测试策略**: 验证 = `npm run build`（`tsc` 不覆盖 `tests/`）+ 必要时 Slack 端到端手动测试；改动会话、Codex、命令路由或调度时再跑 `npm test`（`tests/` 只覆盖这几块，且可能落后于实现：先跑改动前基线，只对新增失败负责）
 - **模块导入**: 使用 ES Module，导入路径必须带 `.js` 扩展名（如 `from './schema.js'`）
 - **类型导入**: 纯类型使用 `import type { ... }` 语法
 - **异步模式**: 使用 async/await 和 Promise，不使用回调；流式场景使用 AsyncGenerator + `for await`
@@ -33,14 +33,16 @@ GSSlackRobot 是一个中文 Slack Bot 个人助手，本机常驻运行，集�
 - **GitLab Webhook**: 设置 `GITLAB_NOTIFY_CHANNEL` 后自动启动 Express HTTP 服务器，接收 GitLab 事件推送并转发到 Slack 频道
 - **Jenkins @channel 补发**: 设置 `JENKINS_NOTIFY_CHANNEL` 后，bot 注册 Slack `message` 事件 handler 监听该频道。频道里出现新的顶层消息（且非 bot 自己发的、非 message_changed/deleted、非 thread 回复）时，自动在同频道独立发一条 `<!channel>` 触发推送提醒。频道纯净度（只用于 Jenkins App 推送）是运维约定，不在代码层校验。需要 Slack App 订阅 `message.channels`（或 `message.groups`）event，并加 `channels:history`（或 `groups:history`）scope，bot 也需 invite 进该频道。
 - **Slack Bolt 事件 / 类型 quirks**: `chat.postMessage` 的 `link_names` 是 `boolean | undefined`（不是 Slack REST 文档里写的 `0|1`，传数字编不过）；`message` 事件**没有** `subtype: 'message_replied'`，thread 回复是带 `thread_ts` 的普通 message，应用 `thread_ts !== ts` 过滤而非 subtype；订阅 `message.channels/groups` 后 bot **必须**被 invite 进目标频道，否则 Slack 静默丢事件且无任何错误信号
-- **定时调度模式**: scheduler 使用 setTimeout 单次调度（过点立即执行，否则定时等待），程序每日重启
-- **SDK 自动更新**: Claude Agent SDK 自带 CLI，不用本机 Claude Code，版本过旧会加载不到插件（`Unknown skill`）。`dev.bat`/`start.bat` 启动前运行 `scripts/update-sdk.mjs`，超过 `SDK_UPDATE_INTERVAL_DAYS` 天（默认 7，0 关闭）自动升到最新版，`tsc` 失败则回退；用 `--no-save`，lock 保持为基线版本
+- **定时调度模式**: 每日任务统一用 `src/scheduler/daily.ts` 的 `scheduleDaily()`，setTimeout 到点后自动排次日，启动时已过点且当天（本地日期）未执行则补跑；程序常驻，不依赖每日重启。补跑会真实发 Slack 简报、触发 Jenkins；在新机器或清空 `data/` 后启动前，先确认当天是否已在别处跑过，避免重复
+- **macOS 常驻**: `scripts/service.sh` 管理 launchd 服务（仅 macOS），`dev.sh` 为前台开发。plist 入口必须是 node 而非 bash：仓库在外置盘，launchd 直接启动的 `/bin/bash` 会被 TCC 拒绝（`Operation not permitted`）且不弹授权窗
+- **SDK 自动更新**: Claude Agent SDK 自带 CLI，不用本机 Claude Code，版本过旧会加载不到插件（`Unknown skill`）。`dev.bat`/`start.bat`/`dev.sh`/`scripts/service.sh` 启动前运行 `scripts/update-sdk.mjs`，超过 `SDK_UPDATE_INTERVAL_DAYS` 天（默认 7，0 关闭）自动升到最新版，`tsc` 失败则回退；用 `--no-save`，lock 保持为基线版本
 - **配置变更同步**: 新增/修改环境变量配置或 Slack OAuth scope 时，需同步更新 `docs/setup-guide.md` 与 `.env.example` 两处
 - **设计/计划文档**: 非平凡功能走 `docs/superpowers/specs/<YYYY-MM-DD>-<feature>-design.md`（设计） → `docs/superpowers/plans/<YYYY-MM-DD>-<feature>.md`（实现计划）流程
-- **Slash 前缀转义**: `handleClaude` 在透传给 Claude Agent SDK 前，对以 `/` 开头的 prompt 前置一个空格，避免 SDK 把 `/foo:bar` 当作 skill 调用返回 `Unknown skill`；例外由 `src/commands/index.ts` 的 `SKILL_PREFIXES` 表驱动（`toPrompt()`）：`头脑风暴`→`/mattpocock-skills:grilling`、`bug修复`→`/mattpocock-skills:diagnosing-bugs`、`归纳总结`→`/claude-md-management:claude-md-improver`、`规划`→`/mattpocock-skills:wayfinder`、`收尾`→`/finish-task`（`CLAUDE_PROJECT_DIR` 项目内的 `.claude/skills/finish-task`）、`压缩`→`/compact`（内建命令，压缩当前 thread 会话上下文）、`ask-matt`→`/mattpocock-skills:ask-matt`、`to-tickets`→`/mattpocock-skills:to-tickets`（这两个仅 Claude，Codex 无映射）。命中条件是消息**等于**触发词或以「触发词+空格」开头，替换后保持斜杠开头从而真正触发（不前置空格）。新增映射只需往表里加一行。**注意**：skill 能被解析的前提是 `src/services/claude.ts` 的 SDK `options` 设了 `settingSources: ['user', 'project']`——缺 `user` 不读 `~/.claude` 的 `enabledPlugins`，任何 `/plugin:skill` 都会返回 `Unknown skill`；缺 `project` 不加载工作目录的 `.claude/skills`（及项目 CLAUDE.md、hooks），`/finish-task` 这类项目 skill 同样 `Unknown skill`
+- **Slash 前缀转义**: `handleClaude` 在透传给 Claude Agent SDK 前，对以 `/` 开头的 prompt 前置一个空格，避免 SDK 把 `/foo:bar` 当作 skill 调用返回 `Unknown skill`；例外由 `src/commands/index.ts` 的 `SKILL_PREFIXES` 表驱动（`toPrompt()`）：`头脑风暴`→`/mattpocock-skills:grilling`、`bug修复`→`/mattpocock-skills:diagnosing-bugs`、`规划`→`/mattpocock-skills:wayfinder`、`收尾`→`/finish-task`（`CLAUDE_PROJECT_DIR` 项目内的 `.claude/skills/finish-task`）、`压缩`→`/compact`（内建命令，压缩当前 thread 会话上下文）、`ask-matt`→`/mattpocock-skills:ask-matt`、`to-tickets`→`/mattpocock-skills:to-tickets`（这两个仅 Claude，Codex 无映射）。命中条件是消息**等于**触发词或以「触发词+空格」开头，替换后保持斜杠开头从而真正触发（不前置空格）。新增映射往表里加一行即可生效，文档与 Codex 侧按「命令变更同步」处理。**注意**：skill 能被解析的前提是 `src/services/claude.ts` 的 SDK `options` 设了 `settingSources: ['user', 'project']`——缺 `user` 不读 `~/.claude` 的 `enabledPlugins`，任何 `/plugin:skill` 都会返回 `Unknown skill`；缺 `project` 不加载工作目录的 `.claude/skills`（及项目 CLAUDE.md、hooks），`/finish-task` 这类项目 skill 同样 `Unknown skill`
 - **Claude 完成通知**: `handleClaude` 透传链路在成功结束（`✅`）或失败（`❌`）后，会在同一 thread 独立 `postMessage` 一条 `<@user> ✅|❌` 消息，用于触发 Slack 推送通知；该行为仅作用于 Claude，不涉及 Gemini 等其他命令；`postMessage` 自身失败仅 `log.warn`，不中断主流程
 - **命令变更同步**: 新增/修改/删除命令时，需同步更新以下位置：
   1. `src/commands/help.ts` — 帮助文本中的命令列表
   2. `src/commands/index.ts` — `COMMAND_ALIASES` 别名 + 路由正则 + handler 分支
   3. `CLAUDE.md` — 命令路由说明
   4. `docs/setup-guide.md` — 中文配置指南中的命令列表
+  5. 增删 `SKILL_PREFIXES` 触发词时，另查 Codex 侧：`src/services/codex.ts` 的 `codexPrompt()`、`docs/codex-integration.md` 快捷词表、`tests/codex.test.ts`；最后用 `git grep <触发词>` 确认无遗漏
