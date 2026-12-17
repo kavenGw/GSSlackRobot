@@ -23,6 +23,8 @@ ApplicationSetting.current.update_column(:allow_local_requests_from_web_hooks_an
 
 ## Docker 容器访问局域网其他机器
 
+> bot 与 GitLab 同在这台 Mac 时不需要转发，见 [部署指南](setup-guide.md#macoslaunchd-常驻)。以下仅适用于 bot 运行在 Windows 的备用方案。
+
 场景：GitLab 运行在 Mac mini Docker（bridge 模式），需要向 Windows 机器（192.168.50.43）发送 Webhook。
 
 Docker bridge 模式下容器无法直接访问宿主机所在局域网的其他机器。解决方案是在宿主机上用 socat 做端口转发：

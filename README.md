@@ -60,6 +60,8 @@ npm run dev             # Development mode with hot reload
 
 3. Mention the bot in Slack: `@bot hello` — it forwards to Claude AI
 
+To keep it running on macOS, use `scripts/service.sh install` (launchd: starts at login, restarts on crash). On Windows, use `start.bat`.
+
 > For detailed setup (GitLab, Jenkins, Gemini, deployment), see the [Setup Guide (中文)](docs/setup-guide.md).
 
 ## Tech Stack
