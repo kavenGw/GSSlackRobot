@@ -9,7 +9,8 @@ export function startWebhookServer(slackApp: App) {
   if (!cfg) return;
 
   const server = express();
-  server.use(express.json());
+  // 默认 100KB 会让提交较多的 push 事件 413 丢失；GitLab 单次负载上限为 25MB
+  server.use(express.json({ limit: '25mb' }));
 
   server.post('/gitlab', (req, res) => {
     const token = req.headers['x-gitlab-token'];
