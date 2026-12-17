@@ -6,7 +6,7 @@
 
 在 [api.slack.com/apps](https://api.slack.com/apps) 创建 App：
 
-- **Bot Token Scopes**: `app_mentions:read`, `chat:write`, `channels:history`, `files:read`（下载用户上传的图片附件，多模态透传给 Claude 必需）
+- **Bot Token Scopes**: `app_mentions:read`, `chat:write`, `channels:history`, `files:read`（下载用户上传的图片附件，多模态透传给 Claude 必需）, `files:write`（`scripts/send-images.mjs` 发图必需）
 - **App-Level Token**: 勾选 `connections:write`
 - **Event Subscriptions**: 订阅 `app_mention`
 - 开启 **Socket Mode**
@@ -17,6 +17,17 @@
 |------|------|--------|
 | `SLACK_MAX_BLOCK_TEXT` | 流式消息单段最大字符数（100..4000）。Slack `chat.update` 在含中文/emoji 时实测对 ~3000+ 字符段会返回 `msg_too_long`，下调到 2000 留余地。另有固定的单段 3500 UTF-8 字节上限（`chat.update` 按字节计长），中文为主时每段约 1100 字。 | `2000` |
 | `AGENT_IDLE_TIMEOUT_MIN` | Claude/Codex 连续无任何 SDK 消息超过该分钟数即中断，按 ❌ 收尾；0 关闭。Claude 回复结束（`end_turn`）后若 30 秒内未收到 `result`（通常是有后台任务未结束），会自动关闭会话并按 ✅ 收尾 | `30` |
+| `SLACK_RENDERING_CHANNEL` | `scripts/send-images.mjs` 发效果图的频道 ID | — |
+
+### 发送效果图
+
+供其他工作区的 agent 把本机图片发到 Slack，不依赖 bot 进程：
+
+```bash
+node scripts/send-images.mjs --text "<说明，Slack mrkdwn>" a.png b.gif
+```
+
+一次最多 10 张（png / jpg / gif / webp）。需要 `files:write` scope、`.env` 设置 `SLACK_RENDERING_CHANNEL`，并在该频道 `/invite` bot；修改 scope 后要重新安装 App。
 
 ## GitLab 配置
 
