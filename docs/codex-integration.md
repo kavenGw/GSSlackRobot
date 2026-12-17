@@ -18,7 +18,6 @@ Codex 保留本机 sandbox 配置，approval policy 设置为 `never`，因为 S
 | --- | --- |
 | 头脑风暴 | `$grilling` |
 | bug修复 | `$diagnosing-bugs` |
-| 归纳总结 | `$distill-rules` |
 | 收尾 | `$finish-task` |
 | 压缩 | 请求总结目标、进展、决策和待办 |
 
