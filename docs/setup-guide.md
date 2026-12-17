@@ -93,7 +93,7 @@ API Key 设置后启用 `gemini` 和 `gemini-draw` 命令。
 
 ### 收尾
 
-- `收尾 [说明]`：以 `/finish-task` 触发 `CLAUDE_PROJECT_DIR` 项目内 `.claude/skills/finish-task`，清理当前任务的 plan/design 并沉淀规则（项目未提供该 skill 时返回 `Unknown skill`）
+- `收尾 [说明]`：以 `/finish-task` 触发 `CLAUDE_PROJECT_DIR` 项目内 `.claude/skills/finish-task`，清理当前任务的 plan/design、沉淀规则，然后**提交、rebase 后推送并处理工单**；可加参数限制范围：`收尾 只收尾`（不提交）、`收尾 只提交`（跳过清理）、`收尾 不推送`（项目未提供该 skill 时返回 `Unknown skill`）
 
 ### 压缩上下文
 

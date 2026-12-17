@@ -15,7 +15,7 @@ const HELP_TEXT = `*GSSlackRobot 可用指令:*
 • \`bug修复 <问题描述>\` — 与 Claude 系统化调试（mattpocock-skills:diagnosing-bugs）
 • \`规划 <大型需求>\` — 把超出单次会话的大需求拆成 issue 决策地图逐个推进（mattpocock-skills:wayfinder）
 • \`继续规划 <地图名>\` — 清空当前 thread 上下文，继续 GSCodeRestaurant/docs/wayfinder/<地图名> 的规划（不带地图名列出可用地图）
-• \`收尾 [说明]\` — 清理当前任务的 plan/design 并沉淀规则（项目 skill finish-task）
+• \`收尾 [说明]\` — 清理当前任务的 plan/design、沉淀规则，然后提交、推送并处理工单；只沉淀不提交用 \`收尾 只收尾\`，提交但不推送用 \`收尾 不推送\`（项目 skill finish-task）
 • \`压缩 [说明]\` — 压缩当前 thread 的 Claude 会话上下文（/compact）
 • \`ask-matt <你的情况>\` — 让 Claude 推荐该用哪个 skill/流程（mattpocock-skills:ask-matt，仅 Claude）
 • \`to-tickets [说明]\` — 把当前 thread 的计划/spec 拆成带阻塞关系的 tracer-bullet tickets（mattpocock-skills:to-tickets，仅 Claude）
