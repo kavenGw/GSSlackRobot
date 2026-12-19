@@ -16,6 +16,7 @@ import { askClaude, listClaudeModels, type ClaudeImage, type ClaudeSessionMeta }
 import { askCodex, codexPrompt } from '../services/codex.js';
 import { AgentSessions, claudeSessionId, type AgentSession } from '../services/agent-sessions.js';
 import { markdownToSlack, safePost, safeUpdate, createTracker } from '../utils/message.js';
+import { replacePrefix, stripPrefix } from '../utils/prefix.js';
 import { log, saveConversationLog } from '../utils/logger.js';
 import { getConfig } from '../config/index.js';
 
@@ -58,7 +59,7 @@ const COMMAND_ALIASES: Record<string, string> = {
 };
 
 function resolveAlias(input: string): string {
-  const spaceIdx = input.indexOf(' ');
+  const spaceIdx = input.search(/\s/);
   const cmd = (spaceIdx === -1 ? input : input.slice(0, spaceIdx)).toLowerCase();
   const rest = spaceIdx === -1 ? '' : input.slice(spaceIdx);
   return COMMAND_ALIASES[cmd] ? COMMAND_ALIASES[cmd] + rest : input;
@@ -80,8 +81,8 @@ const SKILL_PREFIXES: ReadonlyArray<readonly [string, string]> = [
 
 function toPrompt(text: string): string {
   for (const [trigger, skill] of SKILL_PREFIXES) {
-    if (text === trigger) return skill;
-    if (text.startsWith(trigger + ' ')) return skill + text.slice(trigger.length);
+    const prompt = replacePrefix(text, trigger, skill);
+    if (prompt !== null) return prompt;
   }
   return text.startsWith('/') ? ` ${text}` : text;
 }
@@ -89,14 +90,11 @@ function toPrompt(text: string): string {
 const DIRECT_PREFIX = '直接';
 
 const hasSkillPrefix = (text: string) =>
-  SKILL_PREFIXES.some(([trigger]) => text === trigger || text.startsWith(trigger + ' '));
+  SKILL_PREFIXES.some(([trigger]) => stripPrefix(text, trigger) !== null);
 
 // 新 thread 首条必须带 skill 前缀或「直接」；返回 null 表示拦截
 function firstMessageText(text: string): string | null {
-  if (hasSkillPrefix(text)) return text;
-  if (text === DIRECT_PREFIX) return '';
-  if (text.startsWith(DIRECT_PREFIX + ' ')) return text.slice(DIRECT_PREFIX.length).trim();
-  return null;
+  return hasSkillPrefix(text) ? text : stripPrefix(text, DIRECT_PREFIX);
 }
 
 const DIRECT_HINT = `⚠️ 未指定 skill。可用：${SKILL_PREFIXES.map(([trigger]) => trigger).join(' / ')}

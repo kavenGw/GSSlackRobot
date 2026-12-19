@@ -54,7 +54,7 @@ test('Slack commands preserve built-ins, resume Codex and release the thread aft
   try {
     await loadKnownSessions();
     registerCommands({ event(_name: string, callback: typeof handler) { handler = callback; } } as any);
-    await send('codex 头脑风暴 plan');
+    await send('codex 头脑风暴\nplan');
     assert.equal(prompts[0], '$grilling plan');
     await send('h');
     await send('list-milestones');

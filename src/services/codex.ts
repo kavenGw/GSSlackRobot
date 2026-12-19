@@ -2,6 +2,7 @@ import { Codex, type UserInput } from '@openai/codex-sdk';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { replacePrefix } from '../utils/prefix.js';
 import { getConfig } from '../config/index.js';
 import { nextWithTimeout, TIMEOUT } from '../utils/async.js';
 import type { ClaudeImage } from './claude.js';
@@ -15,7 +16,8 @@ export function codexPrompt(text: string): string {
     ['压缩', '请总结当前会话的目标、已完成工作、关键决策和待办，作为后续工作的简明上下文。'],
   ];
   for (const [trigger, prompt] of prefixes) {
-    if (text === trigger || text.startsWith(trigger + ' ')) return prompt + text.slice(trigger.length);
+    const replaced = replacePrefix(text, trigger, prompt);
+    if (replaced !== null) return replaced;
   }
   return text;
 }

@@ -36,6 +36,10 @@ test('Codex skips Git repository checks for new and resumed Slack sessions', asy
 
 test('Codex shortcuts use skills rather than Claude slash commands', () => {
   assert.equal(codexPrompt('头脑风暴 plan'), '$grilling plan');
+  assert.equal(codexPrompt('头脑风暴\n1. plan\n2. b'), '$grilling 1. plan\n2. b');
+  assert.equal(codexPrompt('头脑风暴\u3000plan'), '$grilling plan');
+  assert.equal(codexPrompt('头脑风暴会议'), '头脑风暴会议');
+  assert.equal(codexPrompt('Bug修复'), '$diagnosing-bugs');
   assert.equal(codexPrompt('bug修复'), '$diagnosing-bugs');
   assert.equal(codexPrompt('收尾'), '$finish-task');
   assert.ok(!codexPrompt('压缩').includes('/compact'));
